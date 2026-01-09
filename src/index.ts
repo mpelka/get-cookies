@@ -160,6 +160,11 @@ export const generateDomainMatchers = (domain: string): string[] => {
   // Add the exact domain
   matchers.push(domain);
 
+  // Add www. prefixed version (only if domain doesn't already start with www.)
+  if (!domain.startsWith("www.")) {
+    matchers.push(`www.${domain}`);
+  }
+
   // Add with leading dot
   matchers.push(`.${domain}`);
 
