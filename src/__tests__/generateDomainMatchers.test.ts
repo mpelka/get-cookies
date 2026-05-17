@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { generateDomainMatchers } from "../index.ts";
 
 describe("generateDomainMatchers", () => {
@@ -65,6 +65,11 @@ describe("generateDomainMatchers", () => {
   it("should handle hyphenated domains", () => {
     const result = generateDomainMatchers("my-subdomain.example-site.com");
 
-    expect(result).toEqual(["my-subdomain.example-site.com", "www.my-subdomain.example-site.com", ".my-subdomain.example-site.com", ".example-site.com"]);
+    expect(result).toEqual([
+      "my-subdomain.example-site.com",
+      "www.my-subdomain.example-site.com",
+      ".my-subdomain.example-site.com",
+      ".example-site.com",
+    ]);
   });
 });

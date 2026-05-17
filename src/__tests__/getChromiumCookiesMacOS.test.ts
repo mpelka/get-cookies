@@ -1,72 +1,68 @@
+import { afterEach, beforeEach, describe, expect, it, type mock, spyOn } from "bun:test";
 import * as child_process from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
-import sqlite3 from "sqlite3";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+/**
+ * Integration-ish test: we stub fs / os / child_process / the cookie-database
+ * read path, but exercise the full domain-matching and transformation logic in
+ * `getChromiumCookiesMacOS`. The actual SQLite query is intercepted by spying
+ * on ChromiumCookieDatabase's prototype, because mocking the built-in
+ * `bun:sqlite` module from a test is more fragile than just intercepting at
+ * the higher layer.
+ */
+import * as Index from "../index.ts";
 import { getChromiumCookiesMacOS } from "../index.ts";
 
-// Mock node modules
-vi.mock("node:os");
-vi.mock("node:fs");
-vi.mock("node:child_process");
-
-// Mock sqlite3
-vi.mock("sqlite3", () => {
-  const MockDatabase = vi.fn();
-  MockDatabase.prototype.all = vi.fn();
-  MockDatabase.prototype.close = vi.fn();
-
-  const mockModule = {
-    Database: MockDatabase,
-    OPEN_READONLY: 1,
-  };
-
-  return {
-    default: mockModule,
-    ...mockModule, // Also export as named exports
-  };
-});
-
-// Variable to hold test cookies
-let testCookies: any[] = [];
+type CookieRow = {
+  host_key: string;
+  name: string;
+  value: string | null;
+  encrypted_value: Buffer | null;
+  path: string;
+  expires_utc: number;
+  is_secure: number;
+  is_httponly: number;
+};
 
 describe("getChromiumCookiesMacOS", () => {
-  let mockDatabase: any;
+  const spies: Array<ReturnType<typeof spyOn>> = [];
+  let rows: CookieRow[] = [];
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    testCookies = []; // Reset test cookies
+    rows = [];
 
-    // Create mock database instance
-    mockDatabase = {
-      all: vi.fn((sql, callback) => callback(null, testCookies)),
-      close: vi.fn((callback) => callback(null)),
-    };
+    spies.push(spyOn(os, "platform").mockReturnValue("darwin"));
+    spies.push(spyOn(os, "homedir").mockReturnValue("/Users/testuser"));
+    spies.push(spyOn(os, "tmpdir").mockReturnValue("/tmp"));
 
-    // Make Database constructor return our mock
-    vi.mocked(sqlite3.Database).mockImplementation(() => mockDatabase);
+    spies.push(spyOn(fs, "existsSync").mockReturnValue(true));
+    spies.push(spyOn(fs, "mkdtempSync").mockReturnValue("/tmp/test-cookies-123"));
+    spies.push(spyOn(fs, "copyFileSync").mockImplementation((() => undefined) as unknown as typeof fs.copyFileSync));
+    spies.push(spyOn(fs, "unlinkSync").mockImplementation((() => undefined) as unknown as typeof fs.unlinkSync));
+    spies.push(spyOn(fs, "rmdirSync").mockImplementation((() => undefined) as unknown as typeof fs.rmdirSync));
 
-    // Mock OS functions
-    vi.mocked(os.platform).mockReturnValue("darwin");
-    vi.mocked(os.homedir).mockReturnValue("/Users/testuser");
-    vi.mocked(os.tmpdir).mockReturnValue("/tmp");
+    spies.push(
+      spyOn(child_process, "execFile").mockImplementation(((
+        _cmd: string,
+        _args: string[],
+        callback: (err: Error | null, stdout: string, stderr: string) => void,
+      ) => {
+        callback(null, "test_password\n", "");
+        return null;
+      }) as unknown as typeof child_process.execFile),
+    );
 
-    // Mock FS functions
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(fs.mkdtempSync).mockReturnValue("/tmp/test-cookies-123");
-    vi.mocked(fs.copyFileSync).mockImplementation(() => {});
-    vi.mocked(fs.unlinkSync).mockImplementation(() => {});
-    vi.mocked(fs.rmdirSync).mockImplementation(() => {});
-
-    // Mock execFile for keychain access
-    vi.mocked(child_process.execFile).mockImplementation(((cmd: any, args: any, callback: any) => {
-      // Simulate successful keychain fetch
-      callback(null, "test_password\n", "");
-    }) as any);
+    spies.push(spyOn(Index.ChromiumCookieDatabase.prototype, "open").mockResolvedValue(undefined as unknown as void));
+    spies.push(spyOn(Index.ChromiumCookieDatabase.prototype, "queryCookies").mockImplementation(async () => rows));
+    spies.push(spyOn(Index.ChromiumCookieDatabase.prototype, "close").mockResolvedValue(undefined as unknown as void));
   });
 
-  it("should retrieve cookies from Chrome on macOS", async () => {
-    testCookies = [
+  afterEach(() => {
+    for (const s of spies.splice(0)) s.mockRestore();
+  });
+
+  it("retrieves cookies from Chrome on macOS", async () => {
+    rows = [
       {
         host_key: ".example.com",
         name: "test_cookie",
@@ -91,8 +87,6 @@ describe("getChromiumCookiesMacOS", () => {
       secure: true,
       httpOnly: false,
     });
-
-    // Verify key function calls
     expect(fs.copyFileSync).toHaveBeenCalled();
     expect(child_process.execFile).toHaveBeenCalledWith(
       "security",
@@ -101,164 +95,71 @@ describe("getChromiumCookiesMacOS", () => {
     );
   });
 
-  it("should throw when neither profile nor root path exists", async () => {
-    vi.mocked(fs.existsSync).mockReturnValue(false); // All paths don't exist
-
+  it("throws when neither profile nor root path exists", async () => {
+    (fs.existsSync as unknown as ReturnType<typeof mock>).mockReturnValue(false);
     await expect(getChromiumCookiesMacOS("chrome", "Profile 1")).rejects.toThrow(
       "Cookies database not found for Google Chrome (Profile: Profile 1)",
     );
   });
 
-  it("should throw when path doesn't exist for non-profile browser", async () => {
-    vi.mocked(fs.existsSync).mockReturnValue(false);
-
+  it("throws when path doesn't exist for non-profile browser", async () => {
+    (fs.existsSync as unknown as ReturnType<typeof mock>).mockReturnValue(false);
     await expect(getChromiumCookiesMacOS("chrome", "")).rejects.toThrow(
       "Cookies database not found at /Users/testuser/Library/Application Support/Google/Chrome/Cookies",
     );
   });
 
-  it("should filter cookies by domain using smart domain matching", async () => {
-    testCookies = [
-      {
-        host_key: ".github.com",
-        name: "github_main",
-        value: "value1",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: "github.com",
-        name: "github_exact",
-        value: "value2",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: ".api.github.com",
-        name: "github_api",
-        value: "value3",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: ".example.com",
-        name: "example_cookie",
-        value: "value4",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 0,
-        is_httponly: 0,
-      },
+  it("filters cookies by domain using smart domain matching", async () => {
+    rows = [
+      mkRow(".github.com", "github_main"),
+      mkRow("github.com", "github_exact"),
+      mkRow(".api.github.com", "github_api"),
+      mkRow(".example.com", "example_cookie"),
     ];
 
     const result = await getChromiumCookiesMacOS("chrome", "Default", "github.com");
 
-    // Should only get github.com cookies, not example.com
     expect(result).toHaveLength(2);
     expect(result.map((c) => c.name).sort()).toEqual(["github_exact", "github_main"]);
-
-    // Verify no api.github.com cookies were included
     expect(result.find((c) => c.name === "github_api")).toBeUndefined();
     expect(result.find((c) => c.name === "example_cookie")).toBeUndefined();
   });
 
-  it("should match subdomain cookies when filtering by subdomain", async () => {
-    testCookies = [
-      {
-        host_key: ".api.github.com",
-        name: "api_exact_with_dot",
-        value: "value1",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: "api.github.com",
-        name: "api_exact",
-        value: "value2",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: ".github.com",
-        name: "github_parent",
-        value: "value3",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 1,
-        is_httponly: 0,
-      },
-      {
-        host_key: ".other.com",
-        name: "other_cookie",
-        value: "value4",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 0,
-        is_httponly: 0,
-      },
+  it("matches subdomain cookies AND parent domain when filtering by subdomain", async () => {
+    rows = [
+      mkRow(".api.github.com", "api_exact_with_dot"),
+      mkRow("api.github.com", "api_exact"),
+      mkRow(".github.com", "github_parent"),
+      mkRow(".other.com", "other_cookie"),
     ];
 
     const result = await getChromiumCookiesMacOS("chrome", "Default", "api.github.com");
-
-    // Should get api.github.com cookies AND parent domain cookies
     expect(result).toHaveLength(3);
     expect(result.map((c) => c.name).sort()).toEqual(["api_exact", "api_exact_with_dot", "github_parent"]);
   });
 
-  it("should handle invalid domain filter gracefully", async () => {
-    testCookies = [
-      {
-        host_key: ".example.com",
-        name: "test_cookie",
-        value: "test_value",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 0,
-        is_httponly: 0,
-      },
-    ];
-
-    // Invalid domain (no dots) should return all cookies with a warning
+  it("returns all cookies when domain filter is invalid (no dots)", async () => {
+    rows = [mkRow(".example.com", "test_cookie")];
     const result = await getChromiumCookiesMacOS("chrome", "Default", "localhost");
-
     expect(result).toHaveLength(1);
   });
 
-  it("should return empty array when no cookies match domain filter", async () => {
-    testCookies = [
-      {
-        host_key: ".example.com",
-        name: "example_cookie",
-        value: "value1",
-        encrypted_value: null,
-        path: "/",
-        expires_utc: 0,
-        is_secure: 0,
-        is_httponly: 0,
-      },
-    ];
-
+  it("returns empty array when no cookies match domain filter", async () => {
+    rows = [mkRow(".example.com", "example_cookie")];
     const result = await getChromiumCookiesMacOS("chrome", "Default", "github.com");
-
     expect(result).toHaveLength(0);
   });
 });
+
+function mkRow(host_key: string, name: string): CookieRow {
+  return {
+    host_key,
+    name,
+    value: `value-${name}`,
+    encrypted_value: null,
+    path: "/",
+    expires_utc: 0,
+    is_secure: 1,
+    is_httponly: 0,
+  };
+}

@@ -1,9 +1,9 @@
+import { Database } from "bun:sqlite";
 import { execFile } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as sqlite3 from "sqlite3";
 
 export interface Cookie {
   name: string;
@@ -28,7 +28,7 @@ interface CookieRow {
   host_key: string;
   name: string;
   value: string | null;
-  encrypted_value: Buffer | null;
+  encrypted_value: Buffer | Uint8Array | null;
   path: string;
   expires_utc: number;
   is_secure: number;
@@ -71,8 +71,11 @@ const SUPPORTED_CHROMIUM_BROWSERS_MACOS = CHROMIUM_BROWSERS_CONFIG_MACOS.map((b)
 
 const SHOW_LOGS = process.env.NODE_ENV === "development";
 
+const COOKIES_SQL = `SELECT host_key, name, value, encrypted_value, path,
+  expires_utc, is_secure, is_httponly FROM cookies`;
+
 export class ChromiumCookieDatabase {
-  private db: sqlite3.Database | null = null;
+  private db: Database | null = null;
   private tempPath: string;
 
   constructor(
@@ -84,40 +87,29 @@ export class ChromiumCookieDatabase {
   }
 
   async open(): Promise<void> {
-    this.db = new sqlite3.Database(this.tempPath, sqlite3.OPEN_READONLY);
+    this.db = new Database(this.tempPath, { readonly: true });
   }
 
   async queryCookies(): Promise<CookieRow[]> {
-    return new Promise((resolve, reject) => {
-      if (!this.db) throw new Error("Database not opened");
-      this.db.all(
-        `SELECT host_key, name, value, encrypted_value, path, 
-         expires_utc, is_secure, is_httponly FROM cookies`,
-        (err, rows) => {
-          if (err) {
-            if (SHOW_LOGS) console.error("[debug] SQLite query error:", err);
-            reject(err);
-          } else {
-            resolve(rows as CookieRow[]);
-          }
-        },
-      );
-    });
+    if (!this.db) throw new Error("Database not opened");
+    try {
+      return this.db.query(COOKIES_SQL).all() as CookieRow[];
+    } catch (err) {
+      if (SHOW_LOGS) console.error("[debug] SQLite query error:", err);
+      throw err;
+    }
   }
 
   async close(): Promise<void> {
     if (this.db) {
-      await new Promise<void>((resolve, reject) => {
-        if (!this.db) throw new Error("Database not opened");
-        this.db.close((err) => {
-          if (err) {
-            if (SHOW_LOGS) console.error("[debug] Error closing database:", err);
-            reject(err);
-          } else {
-            resolve();
-          }
-        });
-      });
+      try {
+        this.db.close();
+      } catch (err) {
+        if (SHOW_LOGS) console.error("[debug] Error closing database:", err);
+        throw err;
+      } finally {
+        this.db = null;
+      }
     }
 
     // Cleanup temp files
@@ -128,8 +120,8 @@ export class ChromiumCookieDatabase {
       if (fs.existsSync(this.tempDir)) {
         fs.rmdirSync(this.tempDir);
       }
-    } catch (e: any) {
-      if (SHOW_LOGS) console.error("[debug] Cleanup error:", e.message);
+    } catch (e: unknown) {
+      if (SHOW_LOGS) console.error("[debug] Cleanup error:", (e as Error).message);
     }
   }
 }
@@ -213,12 +205,19 @@ export const deriveKey = (password: Buffer): Buffer => {
   );
 };
 
-export const decryptCookieValue = (encryptedValue: Buffer, derivedKey: Buffer, host_key: string): string | null => {
+export const decryptCookieValue = (
+  encryptedValue: Buffer | Uint8Array,
+  derivedKey: Buffer,
+  host_key: string,
+): string | null => {
   if (!encryptedValue || encryptedValue.length === 0) {
     return null;
   }
 
-  const version = encryptedValue.slice(0, 3).toString();
+  // Coerce Uint8Array → Buffer for consistent slice/string semantics.
+  const buf = Buffer.isBuffer(encryptedValue) ? encryptedValue : Buffer.from(encryptedValue);
+
+  const version = buf.slice(0, 3).toString();
   if (version !== CRYPTO_CONSTANTS.V10_PREFIX) {
     // Skipping non-v10 encrypted value
     return null;
@@ -226,7 +225,7 @@ export const decryptCookieValue = (encryptedValue: Buffer, derivedKey: Buffer, h
 
   // Attempting to decrypt v10 cookie value...
   try {
-    const ciphertext = encryptedValue.slice(3);
+    const ciphertext = buf.slice(3);
     const decipher = crypto.createDecipheriv(CRYPTO_CONSTANTS.ALGORITHM, derivedKey, CRYPTO_CONSTANTS.IV);
     decipher.setAutoPadding(false);
 
@@ -234,7 +233,7 @@ export const decryptCookieValue = (encryptedValue: Buffer, derivedKey: Buffer, h
 
     // Remove padding
     const paddingLength = decrypted[decrypted.length - 1];
-    if (paddingLength > 0 && paddingLength <= CRYPTO_CONSTANTS.MAX_PADDING) {
+    if (paddingLength !== undefined && paddingLength > 0 && paddingLength <= CRYPTO_CONSTANTS.MAX_PADDING) {
       decrypted = decrypted.slice(0, -paddingLength);
     }
 
@@ -252,8 +251,8 @@ export const decryptCookieValue = (encryptedValue: Buffer, derivedKey: Buffer, h
     }
 
     return decrypted.toString("utf-8");
-  } catch (e: any) {
-    if (SHOW_LOGS) console.warn(`[debug] Decryption failed: ${e.message}`);
+  } catch (e: unknown) {
+    if (SHOW_LOGS) console.warn(`[debug] Decryption failed: ${(e as Error).message}`);
     return null;
   }
 };

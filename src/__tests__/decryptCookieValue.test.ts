@@ -1,5 +1,5 @@
+import { describe, expect, it } from "bun:test";
 import * as crypto from "node:crypto";
-import { describe, expect, it } from "vitest";
 import { decryptCookieValue } from "../index.ts";
 
 describe("decryptCookieValue", () => {

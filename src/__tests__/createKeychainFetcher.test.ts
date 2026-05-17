@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { createKeychainFetcher } from "../index.ts";
 
 describe("createKeychainFetcher", () => {
@@ -8,7 +8,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should return password buffer on success", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       callback(null, "mypassword\n", "");
     });
 
@@ -24,7 +24,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should return null when item not found in keychain", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       const error = new Error("Item not found");
       callback(error, "", "The specified item could not be found in the keychain");
     });
@@ -36,7 +36,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should return null on other errors", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       const error = new Error("Permission denied");
       callback(error, "", "Permission denied");
     });
@@ -48,7 +48,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should handle error without stderr", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       const error = new Error("Unknown error");
       callback(error, "", undefined);
     });
@@ -60,7 +60,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should trim whitespace from password", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       callback(null, "  password123  \n\n", "");
     });
 
@@ -71,7 +71,7 @@ describe("createKeychainFetcher", () => {
   });
 
   it("should handle empty password", async () => {
-    const mockExecFile = vi.fn((cmd, args, callback) => {
+    const mockExecFile = mock((cmd, args, callback) => {
       callback(null, "", "");
     });
 

@@ -1,15 +1,21 @@
 {
   "name": "@mpelka/get-cookies",
-  "version": "1.0.2",
-  "description": "Get browser cookies",
+  "version": "2.0.0",
+  "description": "Read and decrypt cookies from Chromium-based browsers on macOS (Bun)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "type": "module",
+  "engines": {
+    "bun": ">=1.0.0"
+  },
   "scripts": {
-    "build": "tsc",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "coverage": "vitest run --coverage",
-    "prepublishOnly": "npm run build"
+    "build": "bunx tsc",
+    "test": "bun test",
+    "test:coverage": "bun test --coverage",
+    "format": "biome check --fix .",
+    "lint": "biome check .",
+    "check": "bunx tsc --noEmit",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "browser",
@@ -18,7 +24,8 @@
     "chromium",
     "macos",
     "keychain",
-    "decrypt"
+    "decrypt",
+    "bun"
   ],
   "author": "Marek Pełka",
   "license": "MIT",
@@ -30,9 +37,7 @@
   "bugs": {
     "url": "https://github.com/mpelka/get-cookies/issues"
   },
-  "type": "module",
   "dependencies": {
-    "sqlite3": "^5.1.7",
     "yargs": "^18.0.0"
   },
   "files": [
@@ -41,12 +46,9 @@
     "README.md"
   ],
   "devDependencies": {
-    "@biomejs/biome": "2.1.2",
-    "@types/node": "^24.0.15",
-    "@types/sqlite3": "^5.1.0",
+    "@biomejs/biome": "^2.4.8",
+    "@types/bun": "latest",
     "@types/yargs": "^17.0.33",
-    "@vitest/coverage-v8": "^3.2.4",
-    "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "typescript": "^5.8.3"
   }
 }

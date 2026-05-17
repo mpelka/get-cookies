@@ -1,16 +1,16 @@
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
-import { describe, expect, it, vi } from "vitest";
 import { getBrowserBasePath } from "../index.ts";
 
-vi.mock("node:os", () => ({
-  homedir: vi.fn(),
-}));
-
 describe("getBrowserBasePath", () => {
-  const mockHomedir = vi.mocked(os.homedir);
+  let homedirSpy: ReturnType<typeof spyOn>;
+
+  afterEach(() => {
+    homedirSpy?.mockRestore();
+  });
 
   it("should construct correct path for Chrome config", () => {
-    mockHomedir.mockReturnValue("/Users/testuser");
+    homedirSpy = spyOn(os, "homedir").mockReturnValue("/Users/testuser");
     const chromeConfig = {
       id: "chrome",
       name: "Google Chrome",
@@ -25,7 +25,7 @@ describe("getBrowserBasePath", () => {
   });
 
   it("should construct correct path for Chromium config", () => {
-    mockHomedir.mockReturnValue("/Users/testuser");
+    homedirSpy = spyOn(os, "homedir").mockReturnValue("/Users/testuser");
     const chromiumConfig = {
       id: "chromium",
       name: "Chromium",
@@ -40,7 +40,7 @@ describe("getBrowserBasePath", () => {
   });
 
   it("should handle different home directories", () => {
-    mockHomedir.mockReturnValue("/home/linux-user");
+    homedirSpy = spyOn(os, "homedir").mockReturnValue("/home/linux-user");
     const config = {
       id: "test",
       name: "Test Browser",
@@ -55,7 +55,7 @@ describe("getBrowserBasePath", () => {
   });
 
   it("should handle home directory with spaces", () => {
-    mockHomedir.mockReturnValue("/Users/test user");
+    homedirSpy = spyOn(os, "homedir").mockReturnValue("/Users/test user");
     const config = {
       id: "test",
       name: "Test Browser",
